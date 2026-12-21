@@ -3,8 +3,8 @@
 # ==============================================================================
 
 # --- Dataset sintético generado localmente (reproducible vía script Python) ---
-dataset_powerbi_taxtech/
 *.csv
+!dataset_powerbi_taxtech/*.csv
 *.xlsx
 
 # --- Python ---

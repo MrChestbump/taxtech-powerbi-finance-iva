@@ -1,0 +1,23 @@
+﻿Cuenta_ID;Subgrupo_3d;Grupo_1d;Descripcion;Bloque_EEFF;Epigrafe_EEFF;Orden_EEFF;Signo_Presentacion;Es_EBITDA;Es_Tesoreria
+10000001;100;1;Capital social;Balance;Patrimonio Neto;10;-1;FALSE;FALSE
+11300001;113;1;Reservas voluntarias;Balance;Patrimonio Neto;11;-1;FALSE;FALSE
+12900001;129;1;Resultado del ejercicio;Balance;Patrimonio Neto;12;-1;FALSE;FALSE
+21700001;217;2;Equipos para procesos de informacion;Balance;Activo No Corriente;20;1;FALSE;FALSE
+28170001;281;2;Amortizacion acumulada EPI;Balance;Activo No Corriente;21;1;FALSE;FALSE
+40000001;400;4;Proveedores;Balance;Pasivo Corriente;30;-1;FALSE;FALSE
+41000001;410;4;Acreedores por prestaciones de servicios;Balance;Pasivo Corriente;31;-1;FALSE;FALSE
+43000001;430;4;Clientes;Balance;Activo Corriente;25;1;FALSE;FALSE
+47200021;472;4;HP IVA soportado 21%;Balance;Activo Corriente;26;1;FALSE;FALSE
+47200010;472;4;HP IVA soportado 10%;Balance;Activo Corriente;27;1;FALSE;FALSE
+47700021;477;4;HP IVA repercutido 21%;Balance;Pasivo Corriente;32;-1;FALSE;FALSE
+57200001;572;5;Bancos e instituciones de credito c/c;Balance;Efectivo y Equivalentes;28;1;FALSE;TRUE
+70500001;705;7;Prestaciones de servicios Consultoria BI;PyG;Importe Neto Cifra de Negocios;1;1;TRUE;FALSE
+70500002;705;7;Suscripciones Micro-SaaS y Automatizacion;PyG;Importe Neto Cifra de Negocios;2;1;TRUE;FALSE
+60700001;607;6;Trabajos realizados por otras empresas;PyG;Aprovisionamientos;3;1;TRUE;FALSE
+62100001;621;6;Arrendamientos y canones (Cloud y Oficina);PyG;Otros Gastos de Explotacion;4;1;TRUE;FALSE
+62300001;623;6;Servicios profesionales independientes;PyG;Otros Gastos de Explotacion;5;1;TRUE;FALSE
+62800001;628;6;Suministros;PyG;Otros Gastos de Explotacion;6;1;TRUE;FALSE
+62900001;629;6;Otros servicios y software;PyG;Otros Gastos de Explotacion;7;1;TRUE;FALSE
+64000001;640;6;Sueldos y salarios;PyG;Gastos de Personal;8;1;TRUE;FALSE
+64200001;642;6;Seguridad Social a cargo de la empresa;PyG;Gastos de Personal;9;1;TRUE;FALSE
+68100001;681;6;Amortizacion del inmovilizado material;PyG;Amortizacion del Inmovilizado;10;1;FALSE;FALSE

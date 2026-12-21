@@ -1,0 +1,12 @@
+﻿Tercero_ID;NIF_CIF;Razon_Social;Tipo_Tercero;Pais_ISO;Zona_Fiscal
+TER-000;00000000T;Sin Tercero / Operacion Interna;Ambos;ES;Nacional
+CLI-001;B15000001;Industrias Atlanticas SL;Cliente;ES;Nacional
+CLI-002;A28000002;Logistica Noroeste SA;Cliente;ES;Nacional
+CLI-003;B08000003;Distribuciones Cantabricas SL;Cliente;ES;Nacional
+CLI-004;B36000004;Grupo Textil Rias SL;Cliente;ES;Nacional
+CLI-005;IE3000005;Dublin FinTech Solutions Ltd;Cliente;IE;UE-ROI
+PRV-001;B28111101;Cloud Iberia Infraestructuras SL;Proveedor;ES;Nacional
+PRV-002;B15111102;Inmobiliaria Comercial Gallega SL;Proveedor;ES;Nacional
+PRV-003;B08111103;Asesoria y Auditoria Tecnica SL;Proveedor;ES;Nacional
+PRV-004;A28111104;Energia y Telecomunicaciones SA;Proveedor;ES;Nacional
+PRV-005;B15111105;Hosteleria y Eventos Corporativos SL;Proveedor;ES;Nacional
