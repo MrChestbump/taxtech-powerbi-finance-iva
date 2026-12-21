@@ -1,8 +1,10 @@
+import argparse
 import calendar
 import csv
 import random
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Optional
 
 # ==============================================================================
 # CONFIGURACIÓN GENERAL
@@ -10,12 +12,14 @@ from pathlib import Path
 # True: delimitador ';' y decimal ',' en UTF-8 con BOM (carga nativa en Power BI ES)
 # False: delimitador ',' y decimal '.' (estándar ISO / Power BI EN-US)
 FORMATO_ESPANA = True
-CARPETA_SALIDA = Path("dataset_powerbi_taxtech")
+# Raíz del repositorio, no el directorio de trabajo: el script escribe siempre
+# en dataset_powerbi_taxtech/ salvo que se pase --output.
+RAIZ_REPOSITORIO = Path(__file__).resolve().parent.parent
+CARPETA_SALIDA = RAIZ_REPOSITORIO / "dataset_powerbi_taxtech"
+SEMILLA = 42  # random.seed fija: la misma semilla regenera los 8 CSV byte a byte
 FECHA_INICIO = date(2025, 1, 1)
 FECHA_FIN_DATOS = date(2026, 11, 30)  # Ejercicio 2026 en curso
 FECHA_FIN_CALENDARIO = date(2026, 12, 31)
-
-random.seed(42)  # Semilla fija para reproducibilidad exacta
 
 DELIMITADOR = ";" if FORMATO_ESPANA else ","
 MESES_ES = [
@@ -33,9 +37,9 @@ def fmt_bool(valor: bool) -> str:
     return "TRUE" if valor else "FALSE"
 
 
-def guardar_csv(nombre: str, cabeceras: list[str], filas: list[list]) -> None:
-    CARPETA_SALIDA.mkdir(parents=True, exist_ok=True)
-    ruta = CARPETA_SALIDA / nombre
+def guardar_csv(carpeta: Path, nombre: str, cabeceras: list[str], filas: list[list]) -> None:
+    carpeta.mkdir(parents=True, exist_ok=True)
+    ruta = carpeta / nombre
     with ruta.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=DELIMITADOR)
         writer.writerow(cabeceras)
@@ -123,11 +127,15 @@ def construir_dim_terceros() -> list[list]:
 def construir_dim_tipos_iva() -> list[list]:
     tipos = [
         ("IVA_REP_21", "Repercutido", 0.21, "General", "07", "09", 1.00),
+        # Entrega intracomunitaria al 0 % (casilla 59). Sí es una operación
+        # exenta/no sujeta al tipo general; no confundir con el gasto del art. 96.
         ("IVA_REP_00_UE", "Repercutido", 0.00, "Exento", "59", "00", 1.00),
         ("IVA_SOP_21", "Soportado", 0.21, "General", "28", "29", 1.00),
         ("IVA_SOP_10", "Soportado", 0.10, "General", "28", "29", 1.00),
-        # Tipo especial para simular gasto no deducible art. 96.Uno.5 LIVA
-        ("IVA_SOP_21_NODED", "Soportado", 0.21, "Exento", "00", "00", 0.00),
+        # Gasto no deducible (art. 96.Uno.5.º LIVA). El IVA se soporta, pero el
+        # derecho a deducir es cero: no es una operación exenta. Ninguna medida
+        # DAX filtra por Regimen; la prorrata la marca Porcentaje_Deducible.
+        ("IVA_SOP_21_NODED", "Soportado", 0.21, "No deducible", "00", "00", 0.00),
     ]
     return [
         [t[0], t[1], fmt_num(t[2]), t[3], t[4], t[5], fmt_num(t[6])]
@@ -148,6 +156,10 @@ def construir_dim_centros_coste() -> list[list]:
 # 2. GENERADOR DE HECHOS CON INTEGRIDAD DE PARTIDA DOBLE
 # ==============================================================================
 def generar_hechos():
+    # La semilla vive aquí, no en el import: cada ejecución reproduce el mismo
+    # extracto con independencia del directorio de trabajo y del estado del RNG.
+    random.seed(SEMILLA)
+
     diario = []
     vencimientos = []
     libro_iva = []
@@ -188,6 +200,9 @@ def generar_hechos():
                 saldos_2025[cuenta] = round(saldos_2025.get(cuenta, 0.0) + d - h, 2)
 
     # --- A. ASIENTO DE APERTURA (2025-01-01) ---
+    # Una sola apertura. 2026 no reabre el ejercicio: los saldos continúan.
+    # [Saldo Balance Acumulado] parte de la última apertura <= fecha de corte
+    # para no duplicar el balance si un ERP real añade la apertura de 2026.
     agregar_asiento(
         date(2025, 1, 1),
         "Apertura",
@@ -462,73 +477,213 @@ def generar_hechos():
 
 
 # ==============================================================================
-# 4. EXPORTACIÓN Y RESUMEN DE CONTROL EN CONSOLA
+# 4. VALIDACIÓN (PARTIDA DOBLE, RÉGIMEN FISCAL Y CONCILIACIÓN 303)
 # ==============================================================================
-def main():
+def _centimos(texto: str) -> int:
+    """Convierte un importe ya formateado ('420,00') a céntimos enteros."""
+    return int(round(float(texto.replace(",", ".")) * 100))
+
+
+def _periodo_303(iso_fecha: str) -> str:
+    anio, mes, _dia = iso_fecha.split("-")
+    trimestre = (int(mes) - 1) // 3 + 1
+    return f"{anio}-{trimestre}T"
+
+
+def validar_dataset(
+    dim_ter: list[list],
+    dim_iva: list[list],
+    fact_diario: list[list],
+    fact_iva: list[list],
+) -> None:
+    """Comprueba el extracto antes de escribir los CSV.
+
+    Replica la lógica de las medidas de descuadre: cuota 477/472 del diario
+    (sin regularización ni cierre) frente al libro por fecha de expedición,
+    aplicando Porcentaje_Deducible solo al IVA soportado.
+    """
+    debe_global = 0
+    haber_global = 0
+    por_asiento: dict[str, list[int]] = {}
+    for asiento, _fecha, cuenta, _tercero, _cc, debe, haber, _tipo in fact_diario:
+        d = _centimos(debe)
+        h = _centimos(haber)
+        debe_global += d
+        haber_global += h
+        acum = por_asiento.setdefault(asiento, [0, 0])
+        acum[0] += d
+        acum[1] += h
+        if cuenta[:3] in {"472", "477"} and d and h:
+            raise AssertionError(f"{asiento}: apunte de IVA con debe y haber a la vez")
+
+    assert debe_global == haber_global, (
+        f"Partida doble global descuadrada: Debe={debe_global} Haber={haber_global} centimos"
+    )
+    for asiento, (debe, haber) in por_asiento.items():
+        assert debe == haber, f"Partida doble descuadrada en {asiento}: {debe} vs {haber}"
+
+    regimen = {fila[0]: fila[3] for fila in dim_iva}
+    assert regimen["IVA_SOP_21_NODED"] == "No deducible"
+    assert regimen["IVA_REP_00_UE"] == "Exento"
+    nifs = {fila[0]: fila[1] for fila in dim_ter}
+    assert nifs["CLI-001"] == "B15000001"
+    assert nifs["PRV-005"] == "B15111105"
+
+    # La factura omitida no tiene registro en el libro; el gasto del art. 96 sí.
+    assert not any(
+        fila[2] == "2026-09-18" and fila[4] == "CLI-001" for fila in fact_iva
+    ), "La anomalia de 2026-3T no debe estar en Fact_LibroIVA"
+    fila_96 = next(fila for fila in fact_iva if fila[1] == "C-2026-ERR-96")
+    assert fila_96[4] == "PRV-005" and fila_96[5] == "IVA_SOP_21_NODED"
+    assert _centimos(fila_96[8]) == 18900
+
+    meta_iva = {fila[0]: (fila[1], _centimos(fila[6]) / 100) for fila in dim_iva}
+    rep_cont: dict[str, int] = {}
+    sop_cont: dict[str, int] = {}
+    for _asiento, fecha, cuenta, _tercero, _cc, debe, haber, tipo in fact_diario:
+        if tipo in {"Regularizacion", "Cierre"}:
+            continue
+        periodo = _periodo_303(fecha)
+        subgrupo = cuenta[:3]
+        if subgrupo == "477":
+            rep_cont[periodo] = rep_cont.get(periodo, 0) + _centimos(haber) - _centimos(debe)
+        elif subgrupo == "472":
+            sop_cont[periodo] = sop_cont.get(periodo, 0) + _centimos(debe) - _centimos(haber)
+
+    rep_lib: dict[str, int] = {}
+    sop_lib: dict[str, int] = {}
+    for fila in fact_iva:
+        periodo = _periodo_303(fila[2])  # Fecha_Expedicion, relación activa del modelo
+        tipo_op, pct = meta_iva[fila[5]]
+        cuota = _centimos(fila[8])
+        if tipo_op == "Repercutido":
+            rep_lib[periodo] = rep_lib.get(periodo, 0) + cuota
+        elif tipo_op == "Soportado":
+            sop_lib[periodo] = sop_lib.get(periodo, 0) + int(round(cuota * pct))
+
+    periodos = [f"{anio}-{trimestre}T" for anio in (2025, 2026) for trimestre in (1, 2, 3, 4)]
+    print("Conciliacion Modelo 303 (tolerancia 0,00 EUR; centimos):")
+    for periodo in periodos:
+        descuadre_rep = rep_cont.get(periodo, 0) - rep_lib.get(periodo, 0)
+        descuadre_sop = sop_cont.get(periodo, 0) - sop_lib.get(periodo, 0)
+        esperado_rep = 42000 if periodo == "2026-3T" else 0
+        esperado_sop = 18900 if periodo == "2026-4T" else 0
+        print(
+            f"  {periodo}  repercutido {descuadre_rep / 100:8.2f}"
+            f"  soportado {descuadre_sop / 100:8.2f}"
+        )
+        assert descuadre_rep == esperado_rep and descuadre_sop == esperado_sop, (
+            f"{periodo}: rep {descuadre_rep} (esperado {esperado_rep}), "
+            f"sop {descuadre_sop} (esperado {esperado_sop})"
+        )
+
+
+# ==============================================================================
+# 5. EXPORTACIÓN Y RESUMEN DE CONTROL EN CONSOLA
+# ==============================================================================
+def construir_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Genera 8 CSV sintéticos para el modelo Power BI de Tax Tech "
+            "(UTF-8 con BOM, delimitador ';' y coma decimal). "
+            f"Semilla fija: random.seed({SEMILLA})."
+        )
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help=(
+            "Carpeta de salida. Por defecto, dataset_powerbi_taxtech en la raíz "
+            "del repositorio, con independencia del directorio de trabajo."
+        ),
+    )
+    return parser
+
+
+def resolver_carpeta_salida(output: Optional[Path]) -> Path:
+    if output is None:
+        return CARPETA_SALIDA
+    return output.expanduser().resolve()
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    args = construir_parser().parse_args(argv)
+    carpeta = resolver_carpeta_salida(args.output)
+
     dim_cal = construir_dim_calendario()
     dim_pgc = construir_dim_plan_contable()
     dim_ter = construir_dim_terceros()
     dim_iva = construir_dim_tipos_iva()
     dim_cc = construir_dim_centros_coste()
     fact_diario, fact_vto, fact_iva = generar_hechos()
+    validar_dataset(dim_ter, dim_iva, fact_diario, fact_iva)
 
     guardar_csv(
+        carpeta,
         "Dim_Calendario.csv",
         ["Fecha", "Año", "Trimestre_Num", "Periodo_303", "Mes_Num", "Mes_Nombre", "AñoMes", "Fin_De_Mes"],
         dim_cal,
     )
     guardar_csv(
+        carpeta,
         "Dim_PlanContable.csv",
         ["Cuenta_ID", "Subgrupo_3d", "Grupo_1d", "Descripcion", "Bloque_EEFF", "Epigrafe_EEFF",
          "Orden_EEFF", "Signo_Presentacion", "Es_EBITDA", "Es_Tesoreria"],
         dim_pgc,
     )
     guardar_csv(
+        carpeta,
         "Dim_Terceros.csv",
         ["Tercero_ID", "NIF_CIF", "Razon_Social", "Tipo_Tercero", "Pais_ISO", "Zona_Fiscal"],
         dim_ter,
     )
     guardar_csv(
+        carpeta,
         "Dim_TiposIVA.csv",
         ["TipoIVA_ID", "Tipo_Operacion", "Tipo_Impositivo", "Regimen",
          "Casilla_303_Base", "Casilla_303_Cuota", "Porcentaje_Deducible"],
         dim_iva,
     )
     guardar_csv(
+        carpeta,
         "Dim_CentrosCoste.csv",
         ["CC_ID", "Departamento", "Linea_Negocio", "Responsable"],
         dim_cc,
     )
     guardar_csv(
+        carpeta,
         "Fact_Diario.csv",
         ["Asiento_ID", "Fecha_Asiento", "Cuenta_ID", "Tercero_ID", "CC_ID", "Debe", "Haber", "Tipo_Asiento"],
         fact_diario,
     )
     guardar_csv(
+        carpeta,
         "Fact_Vencimientos.csv",
         ["Efecto_ID", "Factura_Num", "Fecha_Vencimiento", "Fecha_Cobro_Pago", "Tercero_ID",
          "Tipo_Flujo", "Importe_Nominal", "Importe_Liquidado", "Estado"],
         fact_vto,
     )
     guardar_csv(
+        carpeta,
         "Fact_LibroIVA.csv",
         ["RegistroIVA_ID", "Factura_Num", "Fecha_Expedicion", "Fecha_Operacion", "Tercero_ID",
          "TipoIVA_ID", "Cuenta_Base_ID", "Base_Imponible", "Cuota_IVA", "Cuota_RE", "Estado_SIF_Verifactu"],
         fact_iva,
     )
 
-    print(f"Dataset generado con exito en: {CARPETA_SALIDA.resolve()}")
+    print(f"Dataset generado con exito en: {carpeta}")
     print(f"  - Dim_Calendario:    {len(dim_cal)} filas")
     print(f"  - Dim_PlanContable:  {len(dim_pgc)} filas")
     print(f"  - Dim_Terceros:      {len(dim_ter)} filas")
     print(f"  - Dim_TiposIVA:      {len(dim_iva)} filas")
     print(f"  - Dim_CentrosCoste:  {len(dim_cc)} filas")
-    print(f"  - Fact_Diario:       {len(fact_diario)} apuntes (partida doble validada)")
+    print(f"  - Fact_Diario:       {len(fact_diario)} apuntes (partida doble validada con assert)")
     print(f"  - Fact_Vencimientos: {len(fact_vto)} efectos")
     print(f"  - Fact_LibroIVA:     {len(fact_iva)} registros")
     print("\nCasos de auditoria inyectados para validar medidas DAX:")
-    print("  1) 2026-3T (18/09/2026): Descuadre IVA Repercutido = +420,00 EUR (factura omitida en LibroIVA)")
-    print("  2) 2026-4T (22/10/2026): Descuadre IVA Soportado   = +189,00 EUR (gasto art. 96 LIVA contabilizado en 472)")
+    print("  1) 2026-3T (18/09/2026, CLI-001 / B15000001): Descuadre IVA Repercutido = +420,00 EUR")
+    print("  2) 2026-4T (22/10/2026, PRV-005 / B15111105): Descuadre IVA Soportado   = +189,00 EUR")
 
 
 if __name__ == "__main__":

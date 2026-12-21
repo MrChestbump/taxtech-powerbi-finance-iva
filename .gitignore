@@ -2,7 +2,9 @@
 # .gitignore — Proyecto Tax Tech (Python + Power BI)
 # ==============================================================================
 
-# --- Dataset sintético generado localmente (reproducible vía script Python) ---
+# --- CSV ---
+# Los 8 CSV sintéticos de dataset_powerbi_taxtech/ se versionan (excepción).
+# Cualquier otro CSV (exportaciones locales) queda fuera del repositorio.
 *.csv
 !dataset_powerbi_taxtech/*.csv
 *.xlsx

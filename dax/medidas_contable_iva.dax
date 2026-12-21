@@ -1,6 +1,16 @@
 // ==============================================================================
 // MEDIDAS DAX — CUADRO DE MANDO CONTABLE, TESORERÍA Y PRE-AUDITORÍA IVA (303)
 // Alojar en una tabla auxiliar de medidas (_Medidas) organizada en carpetas.
+//
+// Relaciones inactivas del modelo (no filtrar en bidireccional):
+//   Dim_Calendario[Fecha] -> Fact_Vencimientos[Fecha_Cobro_Pago]
+//     USERELATIONSHIP en [Cobros Reales Periodo] y [Pagos Reales Periodo].
+//   Dim_Calendario[Fecha] -> Fact_LibroIVA[Fecha_Operacion]
+//     Devengo art. 75 LIVA. Ninguna medida la activa: el 303 de este modelo
+//     cuadra por Fecha_Expedicion (relación activa) para no mezclar criterios.
+//   Dim_PlanContable[Cuenta_ID] -> Fact_LibroIVA[Cuenta_Base_ID]
+//     Cruce por cuenta de ingreso/gasto. Inactiva para que un filtro del PGC
+//     no recorte el libro y enmascare el descuadre de 472/477.
 // ==============================================================================
 
 // ------------------------------------------------------------------------------
@@ -33,18 +43,49 @@ CALCULATE (
 Margen EBITDA % =
 DIVIDE ( [EBITDA], [Ingresos Explotacion], 0 )
 
+// Saldo semi-aditivo a fecha de corte.
+// Este Fact_Diario tiene una sola apertura (01/01/2025) y el cierre de 2025;
+// 2026 no reabre y los movimientos siguen sobre ese saldo. En un ERP real la
+// apertura del ejercicio siguiente ya incorpora el balance anterior: si solo
+// se excluye "Cierre", esa apertura duplica el saldo. El cálculo empieza en
+// la última Tipo_Asiento = "Apertura" <= corte (o en el origen, si no hay).
+// "Regularizacion" y "Liquidacion_IVA" se mantienen: mueven la 129 o la deuda
+// con Hacienda y forman parte del saldo. "Cierre" se excluye siempre.
 Saldo Balance Acumulado =
-VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
-RETURN
-CALCULATE (
-    [Total Debe] - [Total Haber],
-    Dim_PlanContable[Bloque_EEFF] = "Balance",
-    Fact_Diario[Tipo_Asiento] <> "Cierre",
-    FILTER (
-        ALL ( Dim_Calendario[Fecha] ),
-        Dim_Calendario[Fecha] <= FechaCorte
+VAR FechaCorte =
+    MAX ( Dim_Calendario[Fecha] )
+VAR FechaApertura =
+    IF (
+        ISBLANK ( FechaCorte ),
+        BLANK (),
+        CALCULATE (
+            MAX ( Fact_Diario[Fecha_Asiento] ),
+            ALL ( Fact_Diario ),
+            REMOVEFILTERS ( Dim_Calendario ),
+            REMOVEFILTERS ( Dim_PlanContable ),
+            REMOVEFILTERS ( Dim_Terceros ),
+            REMOVEFILTERS ( Dim_CentrosCoste ),
+            Fact_Diario[Tipo_Asiento] = "Apertura",
+            Fact_Diario[Fecha_Asiento] <= FechaCorte
+        )
     )
-)
+VAR FechaInicio =
+    IF (
+        ISBLANK ( FechaApertura ),
+        MINX ( ALL ( Dim_Calendario[Fecha] ), Dim_Calendario[Fecha] ),
+        FechaApertura
+    )
+RETURN
+    IF (
+        ISBLANK ( FechaCorte ),
+        BLANK (),
+        CALCULATE (
+            [Total Debe] - [Total Haber],
+            Dim_PlanContable[Bloque_EEFF] = "Balance",
+            Fact_Diario[Tipo_Asiento] <> "Cierre",
+            DATESBETWEEN ( Dim_Calendario[Fecha], FechaInicio, FechaCorte )
+        )
+    )
 
 // Comparativas Interanuales (YoY)
 Importe PyG PY =
@@ -95,6 +136,10 @@ CALCULATE (
     Fact_Vencimientos[Estado] <> "Liquidado"
 )
 
+// Foto actual de cartera, no foto histórica. Importe_Liquidado y Estado son
+// los del fichero a día de hoy; FechaCorte solo cuenta días desde
+// Fecha_Vencimiento. Un efecto ya cobrado no reaparece como pendiente en un
+// corte pasado.
 Clientes Vencido Mas 90d =
 VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
 RETURN
@@ -106,6 +151,8 @@ CALCULATE (
     )
 )
 
+// Activa la relación inactiva Fecha -> Fecha_Cobro_Pago (la activa sigue siendo
+// Fecha_Vencimiento).
 Cobros Reales Periodo =
 CALCULATE (
     SUM ( Fact_Vencimientos[Importe_Liquidado] ),
@@ -120,16 +167,30 @@ CALCULATE (
     USERELATIONSHIP ( Dim_Calendario[Fecha], Fact_Vencimientos[Fecha_Cobro_Pago] )
 )
 
+// DSO = saldo 430 a fecha de corte / facturación emitida de los 12 meses previos × 365.
+// El denominador es el Debe de la 430 (base + IVA realmente repercutido), no la
+// cifra de negocios × 1,21: las facturas intracomunitarias al 0 % (CLI-005, IE,
+// IVA_REP_00_UE) entrarían infladas con un 21 % que no existe. Se excluyen
+// Apertura, Regularizacion y Cierre para no tratar saldos de arrastre como ventas.
+// Este dataset no contiene abonos; un abono abonaría la 430 y no restaría aquí.
 DSO Dias =
+VAR FechaCorte =
+    MAX ( Dim_Calendario[Fecha] )
 VAR SaldoClientes =
-    CALCULATE ( [Saldo Balance Acumulado], Dim_PlanContable[Subgrupo_3d] = "430" )
-VAR VentasLTM =
     CALCULATE (
-        [Ingresos Explotacion],
-        DATESINPERIOD ( Dim_Calendario[Fecha], MAX ( Dim_Calendario[Fecha] ), -12, MONTH )
+        [Saldo Balance Acumulado],
+        Dim_PlanContable[Subgrupo_3d] = "430"
+    )
+VAR FacturacionLTM =
+    CALCULATE (
+        [Total Debe],
+        Dim_PlanContable[Subgrupo_3d] = "430",
+        NOT Fact_Diario[Tipo_Asiento]
+            IN { "Apertura", "Regularizacion", "Cierre" },
+        DATESINPERIOD ( Dim_Calendario[Fecha], FechaCorte, -12, MONTH )
     )
 RETURN
-DIVIDE ( SaldoClientes, VentasLTM * 1.21, 0 ) * 365
+    DIVIDE ( SaldoClientes, FacturacionLTM, 0 ) * 365
 
 Porcentaje Concentracion AR =
 DIVIDE (
@@ -150,6 +211,9 @@ DIVIDE (
 //         { 5, "Mas de 90d", 91, 99999 }
 //     }
 // )
+// Misma limitación que [Clientes Vencido Mas 90d]: reparte la cartera abierta
+// hoy (Estado <> "Liquidado") según los días frente a FechaCorte. No reconstruye
+// el aging que habría visto un cierre anterior.
 Cartera por Tramo Aging =
 VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
 VAR MinD = SELECTEDVALUE ( Dim_TramosAging[MinDias], -99999 )
@@ -180,6 +244,11 @@ CALCULATE (
     Dim_TiposIVA[Tipo_Operacion] = "Repercutido"
 )
 
+// Requiere la relación activa Fact_LibroIVA[TipoIVA_ID] -> Dim_TiposIVA[TipoIVA_ID]
+// (1:* , filtro único). RELATED lee Porcentaje_Deducible: 1,00 en los tipos
+// deducibles y 0,00 en IVA_SOP_21_NODED. No filtra por Regimen; la etiqueta
+// "No deducible" es documental y la prorrata la marca el porcentaje. Sin esa
+// relación, RELATED no resuelve y la medida no se puede evaluar.
 IVA Soportado Deducible Libro =
 CALCULATE (
     SUMX (
@@ -189,6 +258,8 @@ CALCULATE (
     Dim_TiposIVA[Tipo_Operacion] = "Soportado"
 )
 
+// Misma dependencia de relación y de Porcentaje_Deducible que
+// [IVA Soportado Deducible Libro]: aquí se retiene la parte no deducible (1 - p).
 Cuota IVA No Deducible Libro =
 CALCULATE (
     SUMX (
