@@ -1,0 +1,240 @@
+// ==============================================================================
+// MEDIDAS DAX — CUADRO DE MANDO CONTABLE, TESORERÍA Y PRE-AUDITORÍA IVA (303)
+// Alojar en una tabla auxiliar de medidas (_Medidas) organizada en carpetas.
+// ==============================================================================
+
+// ------------------------------------------------------------------------------
+// BLOQUE 1: CONTABILIDAD (PYG Y BALANCE SEMI-ADITIVO)
+// Convención: Ingresos (+), Gastos (-) -> Haber - Debe
+// ------------------------------------------------------------------------------
+Total Debe = SUM ( Fact_Diario[Debe] )
+
+Total Haber = SUM ( Fact_Diario[Haber] )
+
+Importe PyG =
+CALCULATE (
+    [Total Haber] - [Total Debe],
+    Dim_PlanContable[Bloque_EEFF] = "PyG",
+    NOT Fact_Diario[Tipo_Asiento] IN { "Regularizacion", "Cierre" }
+)
+
+Ingresos Explotacion =
+CALCULATE (
+    [Importe PyG],
+    Dim_PlanContable[Epigrafe_EEFF] = "Importe Neto Cifra de Negocios"
+)
+
+EBITDA =
+CALCULATE (
+    [Importe PyG],
+    Dim_PlanContable[Es_EBITDA] = TRUE ()
+)
+
+Margen EBITDA % =
+DIVIDE ( [EBITDA], [Ingresos Explotacion], 0 )
+
+Saldo Balance Acumulado =
+VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
+RETURN
+CALCULATE (
+    [Total Debe] - [Total Haber],
+    Dim_PlanContable[Bloque_EEFF] = "Balance",
+    Fact_Diario[Tipo_Asiento] <> "Cierre",
+    FILTER (
+        ALL ( Dim_Calendario[Fecha] ),
+        Dim_Calendario[Fecha] <= FechaCorte
+    )
+)
+
+// Comparativas Interanuales (YoY)
+Importe PyG PY =
+CALCULATE ( [Importe PyG], SAMEPERIODLASTYEAR ( Dim_Calendario[Fecha] ) )
+
+Variacion PyG YoY % =
+DIVIDE ( [Importe PyG] - [Importe PyG PY], ABS ( [Importe PyG PY] ), BLANK () )
+
+Ingresos YoY % =
+VAR Prev = CALCULATE ( [Ingresos Explotacion], SAMEPERIODLASTYEAR ( Dim_Calendario[Fecha] ) )
+RETURN
+DIVIDE ( [Ingresos Explotacion] - Prev, ABS ( Prev ), BLANK () )
+
+EBITDA YoY % =
+VAR Prev = CALCULATE ( [EBITDA], SAMEPERIODLASTYEAR ( Dim_Calendario[Fecha] ) )
+RETURN
+DIVIDE ( [EBITDA] - Prev, ABS ( Prev ), BLANK () )
+
+Resultado Neto YoY % =
+[Variacion PyG YoY %]
+
+// ------------------------------------------------------------------------------
+// BLOQUE 2: TESORERÍA, AGING Y CAPITAL CIRCULANTE
+// ------------------------------------------------------------------------------
+Tesoreria Contable =
+CALCULATE (
+    [Saldo Balance Acumulado],
+    Dim_PlanContable[Es_Tesoreria] = TRUE ()
+)
+
+Cobros Pendientes =
+CALCULATE (
+    SUMX (
+        Fact_Vencimientos,
+        Fact_Vencimientos[Importe_Nominal] - Fact_Vencimientos[Importe_Liquidado]
+    ),
+    Fact_Vencimientos[Tipo_Flujo] = "Cobro",
+    Fact_Vencimientos[Estado] <> "Liquidado"
+)
+
+Pagos Pendientes =
+CALCULATE (
+    SUMX (
+        Fact_Vencimientos,
+        Fact_Vencimientos[Importe_Nominal] - Fact_Vencimientos[Importe_Liquidado]
+    ),
+    Fact_Vencimientos[Tipo_Flujo] = "Pago",
+    Fact_Vencimientos[Estado] <> "Liquidado"
+)
+
+Clientes Vencido Mas 90d =
+VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
+RETURN
+CALCULATE (
+    [Cobros Pendientes],
+    FILTER (
+        Fact_Vencimientos,
+        DATEDIFF ( Fact_Vencimientos[Fecha_Vencimiento], FechaCorte, DAY ) > 90
+    )
+)
+
+Cobros Reales Periodo =
+CALCULATE (
+    SUM ( Fact_Vencimientos[Importe_Liquidado] ),
+    Fact_Vencimientos[Tipo_Flujo] = "Cobro",
+    USERELATIONSHIP ( Dim_Calendario[Fecha], Fact_Vencimientos[Fecha_Cobro_Pago] )
+)
+
+Pagos Reales Periodo =
+CALCULATE (
+    SUM ( Fact_Vencimientos[Importe_Liquidado] ),
+    Fact_Vencimientos[Tipo_Flujo] = "Pago",
+    USERELATIONSHIP ( Dim_Calendario[Fecha], Fact_Vencimientos[Fecha_Cobro_Pago] )
+)
+
+DSO Dias =
+VAR SaldoClientes =
+    CALCULATE ( [Saldo Balance Acumulado], Dim_PlanContable[Subgrupo_3d] = "430" )
+VAR VentasLTM =
+    CALCULATE (
+        [Ingresos Explotacion],
+        DATESINPERIOD ( Dim_Calendario[Fecha], MAX ( Dim_Calendario[Fecha] ), -12, MONTH )
+    )
+RETURN
+DIVIDE ( SaldoClientes, VentasLTM * 1.21, 0 ) * 365
+
+Porcentaje Concentracion AR =
+DIVIDE (
+    [Cobros Pendientes],
+    CALCULATE ( [Cobros Pendientes], ALL ( Dim_Terceros ) ),
+    0
+)
+
+// Tabla calculada desconectada para Aging Dinámico (crear en Modelado -> Nueva tabla):
+// Dim_TramosAging =
+// DATATABLE (
+//     "Orden", INTEGER, "Tramo", STRING, "MinDias", INTEGER, "MaxDias", INTEGER,
+//     {
+//         { 1, "No vencido", -99999, 0 },
+//         { 2, "1-30d", 1, 30 },
+//         { 3, "31-60d", 31, 60 },
+//         { 4, "61-90d", 61, 90 },
+//         { 5, "Mas de 90d", 91, 99999 }
+//     }
+// )
+Cartera por Tramo Aging =
+VAR FechaCorte = MAX ( Dim_Calendario[Fecha] )
+VAR MinD = SELECTEDVALUE ( Dim_TramosAging[MinDias], -99999 )
+VAR MaxD = SELECTEDVALUE ( Dim_TramosAging[MaxDias], 99999 )
+RETURN
+CALCULATE (
+    [Cobros Pendientes],
+    FILTER (
+        Fact_Vencimientos,
+        VAR DiasVenc = DATEDIFF ( Fact_Vencimientos[Fecha_Vencimiento], FechaCorte, DAY )
+        RETURN
+            DiasVenc >= MinD && DiasVenc <= MaxD
+    )
+)
+
+// ------------------------------------------------------------------------------
+// BLOQUE 3: CONTROL DE IVA Y PRE-AUDITORÍA MODELO 303 (DIFERENCIAL TAX TECH)
+// En ERP producción con asientos trimestrales de liquidación, añadir "Liquidacion_IVA"
+// a la cláusula NOT IN de IVA Repercutido Contabilidad e IVA Soportado Contabilidad.
+// ------------------------------------------------------------------------------
+Base Imponible Libro = SUM ( Fact_LibroIVA[Base_Imponible] )
+
+Cuota IVA Bruta Libro = SUM ( Fact_LibroIVA[Cuota_IVA] )
+
+IVA Repercutido Libro =
+CALCULATE (
+    SUM ( Fact_LibroIVA[Cuota_IVA] ),
+    Dim_TiposIVA[Tipo_Operacion] = "Repercutido"
+)
+
+IVA Soportado Deducible Libro =
+CALCULATE (
+    SUMX (
+        Fact_LibroIVA,
+        Fact_LibroIVA[Cuota_IVA] * RELATED ( Dim_TiposIVA[Porcentaje_Deducible] )
+    ),
+    Dim_TiposIVA[Tipo_Operacion] = "Soportado"
+)
+
+Cuota IVA No Deducible Libro =
+CALCULATE (
+    SUMX (
+        Fact_LibroIVA,
+        Fact_LibroIVA[Cuota_IVA] * ( 1 - RELATED ( Dim_TiposIVA[Porcentaje_Deducible] ) )
+    ),
+    Dim_TiposIVA[Tipo_Operacion] = "Soportado"
+)
+
+Resultado 303 Estimado =
+[IVA Repercutido Libro] - [IVA Soportado Deducible Libro]
+
+IVA Repercutido Contabilidad =
+CALCULATE (
+    [Total Haber] - [Total Debe],
+    Dim_PlanContable[Subgrupo_3d] = "477",
+    NOT Fact_Diario[Tipo_Asiento] IN { "Regularizacion", "Cierre" }
+)
+
+IVA Soportado Contabilidad =
+CALCULATE (
+    [Total Debe] - [Total Haber],
+    Dim_PlanContable[Subgrupo_3d] = "472",
+    NOT Fact_Diario[Tipo_Asiento] IN { "Regularizacion", "Cierre" }
+)
+
+Descuadre IVA Repercutido =
+ROUND ( [IVA Repercutido Contabilidad] - [IVA Repercutido Libro], 2 )
+
+Descuadre IVA Soportado =
+ROUND ( [IVA Soportado Contabilidad] - [IVA Soportado Deducible Libro], 2 )
+
+// ------------------------------------------------------------------------------
+// BLOQUE 4: FORMATO CONDICIONAL Y ALERTAS DE AUDITORÍA (ESTÁNDAR IBCS)
+// ------------------------------------------------------------------------------
+Alerta Descuadre Tercero =
+IF (
+    ABS ( [Descuadre IVA Repercutido] ) > 0
+        || ABS ( [Descuadre IVA Soportado] ) > 0
+        || [Cuota IVA No Deducible Libro] > 0,
+    1,
+    0
+)
+
+Color Fondo Descuadre Rep =
+IF ( ABS ( [Descuadre IVA Repercutido] ) > 0, "#FDE7E9", "#DFF6DD" )
+
+Color Fondo Descuadre Sop =
+IF ( ABS ( [Descuadre IVA Soportado] ) > 0, "#FDE7E9", "#DFF6DD" )

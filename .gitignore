@@ -1,0 +1,33 @@
+# ==============================================================================
+# .gitignore — Proyecto Tax Tech (Python + Power BI)
+# ==============================================================================
+
+# --- Dataset sintético generado localmente (reproducible vía script Python) ---
+dataset_powerbi_taxtech/
+*.csv
+*.xlsx
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# --- Power BI Desktop (PBIP / PBIX) ---
+# Archivos locales de usuario que no deben versionarse en proyectos .pbip
+**/.pbi/localSettings.json
+**/.pbi/cache.abf
+**/.pbi/editorSettings.json
+*.pbix.bak
+~$*.pbix
+
+# --- Sistema Operativo y Editores ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log
