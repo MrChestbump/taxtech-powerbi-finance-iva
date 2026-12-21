@@ -3,4 +3,4 @@ IVA_REP_21;Repercutido;0,21;General;07;09;1,00
 IVA_REP_00_UE;Repercutido;0,00;Exento;59;00;1,00
 IVA_SOP_21;Soportado;0,21;General;28;29;1,00
 IVA_SOP_10;Soportado;0,10;General;28;29;1,00
-IVA_SOP_21_NODED;Soportado;0,21;Exento;00;00;0,00
+IVA_SOP_21_NODED;Soportado;0,21;No deducible;00;00;0,00

@@ -1,9 +1,15 @@
 // ==============================================================================
-// Fact_Diario — Carga, Limpieza y Tipado Currency.Type (Dataset Sintético)
-// Sustituye RutaArchivo por la ruta local en tu equipo Windows.
+// Fact_Diario — Carga, limpieza y tipado Currency.Type (dataset sintético)
+//
+// Parámetro requerido: CarpetaDatos (texto, con separador de directorio final).
+// Definición y ejemplo de valor: power_query/CarpetaDatos.pq.
+// Esta consulta no contiene rutas absolutas. Resuelve el fichero así:
+//   CarpetaDatos & "Fact_Diario.csv"
+// En producción, apunta CarpetaDatos a la carpeta del extracto del ERP y usa
+// Fact_Diario_Produccion_ERP.pq, que recalcula Tipo_Asiento por composición PGC.
 // ==============================================================================
 let
-    RutaArchivo = "C:\Ruta\A\Tu\Carpeta\dataset_powerbi_taxtech\Fact_Diario.csv",
+    RutaArchivo = CarpetaDatos & "Fact_Diario.csv",
     Origen = Csv.Document(
         File.Contents(RutaArchivo),
         [Delimiter = ";", Columns = 8, Encoding = 65001, QuoteStyle = QuoteStyle.None]

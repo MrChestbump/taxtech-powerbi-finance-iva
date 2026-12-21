@@ -1,10 +1,16 @@
 // ==============================================================================
-// Fact_Diario (Producción ERP) — Motor de Etiquetado Estructural PGC (RD 1514/2007)
-// Clasifica cada asiento por su composición de cuentas sin depender de texto libre:
+// Fact_Diario (Producción ERP) — Motor de etiquetado estructural PGC (RD 1514/2007)
+// Clasifica cada asiento por su composición de cuentas, sin depender del texto libre:
 // Regularizacion (129 + 6/7), Liquidacion_IVA (472/477 + 4750/4700), Cierre, Apertura, Normal.
+//
+// Parámetro requerido: CarpetaDatos (texto, con separador de directorio final).
+// Definición y ejemplo de valor: power_query/CarpetaDatos.pq.
+// Esta consulta no contiene rutas absolutas:
+//   CarpetaDatos & "Fact_Diario.csv"
+// Apunta el parámetro a la carpeta del extracto real del ERP (mismo esquema de columnas).
 // ==============================================================================
 let
-    RutaArchivo = "C:\Ruta\A\Tu\Carpeta\dataset_powerbi_taxtech\Fact_Diario.csv",
+    RutaArchivo = CarpetaDatos & "Fact_Diario.csv",
     Origen = Csv.Document(
         File.Contents(RutaArchivo),
         [Delimiter = ";", Columns = 8, Encoding = 65001, QuoteStyle = QuoteStyle.None]
